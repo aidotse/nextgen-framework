@@ -1,0 +1,9 @@
+defaults:
+  - _self_
+  - node: master
+
+max_iter: 2
+model_description: ""
+
+framework_runner:
+  _target_: nextgen_framework.runner.FrameworkRunner

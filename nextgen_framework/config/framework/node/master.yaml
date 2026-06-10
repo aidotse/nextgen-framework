@@ -1,0 +1,6 @@
+_target_: nextgen_framework.master.Master
+num_clients: 1 # Number of clients that are expected to connect to this node.
+max_iter: ${..max_iter}
+download_dir: ${output_dir}/master/
+timeout: 2
+eval_batch_size: 128

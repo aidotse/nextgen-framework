@@ -1,0 +1,100 @@
+.aiqu_setup:
+  stage: deploy
+  when: manual
+  dependencies: []
+  variables:
+
+    # --- User must provide these variables in their own CI file ---
+    AIQU_API_USER: ""
+    AIQU_API_PASSWORD: ""
+
+  before_script:
+    - |
+      apt-get update && apt-get install -y jq curl
+      echo "Log into AiQU API..."
+      RESPONSE=$(curl -s -X GET --header "accept: application/json" https://rest.aiqu.ai/auth)
+      NONCE=$(echo $RESPONSE | jq -r ".result[0].nonce")
+      SESSION=$(echo $RESPONSE | jq -r ".result[0].session")
+      DATA="{ \"session\": \"$SESSION\", \"nonce\": $NONCE, \"username\": \"$AIQU_API_USER\", \"password\": \"$AIQU_API_PASSWORD\" }"
+      RESP=$(curl -s -X POST --header "accept: application/json" --header "Content-Type: application/json" --data "$DATA" https://rest.aiqu.ai/auth)
+      TOKEN=$(echo $RESP | jq -r ".result.token")
+      echo "---Login complete.---"
+
+
+.deploy-node:
+  extends: .aiqu_setup
+  variables:
+
+    # The program call
+    CMD: ""
+
+    ## Authorization token to pull and push to model registries
+    MLFLOW_API_TOKEN: ""
+
+    ## AIQU-specific parameters ##
+    # The Docker image to use for the strategy. Dont use the full registry URL, just the project path.
+    IMAGE: ""
+    # Queue ID to push this job to (get this from AiQU)
+    QID: 0
+    # Number of GPUs to use for this job
+    GPUS: 0
+    # NR CPU cores
+    CPUS: 12
+    # Memory limit in bytes
+    MEMLIMBYTES: 68719476736 # 64GB
+    # ID of the storage bucket to mount, get from AiQU
+    STORAGE_ID: 0
+    # Which folders i the bucket to mount, and where
+    STORAGE_SOURCE: ""
+    STORAGE_TARGET: ""
+    # The length of the job in minutes
+    JOBLENGTH: 15
+    # Job name
+    JOBNAME: ""
+    # Ports
+    PORTS: ""
+
+
+  script:
+    - |
+      echo "Creating '$NODE_TYPE' deploy job..."
+      MLFLOW_TRACKING_URI="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/ml/mlflow"
+      MLFLOW_TRACKING_TOKEN="${MLFLOW_API_TOKEN}"
+      echo "MLFLOW_TRACKING_URI: $MLFLOW_TRACKING_URI"
+
+      if [ -z "$MLFLOW_TRACKING_TOKEN" ]; then
+        echo "MLFLOW_TRACKING_TOKEN is empty."
+      else
+        echo "MLFLOW_TRACKING_TOKEN is set"
+      fi
+
+      JOB_ENV=$(printf '[
+        {"jobenvname": "CMD", "jobenvvalue": "%s", "jobenvdeleteafteruse": true},
+        {"jobenvname": "MLFLOW_TRACKING_URI", "jobenvvalue": "%s", "jobenvdeleteafteruse": true},
+        {"jobenvname": "MLFLOW_TRACKING_TOKEN", "jobenvvalue": "%s", "jobenvdeleteafteruse": true}
+      ]' "$CMD" "$MLFLOW_TRACKING_URI" "$MLFLOW_TRACKING_TOKEN")
+
+      DATA_DIR=$(printf '[{
+        "storagebucketid": %d,
+        "path": "%s",
+        "target": "%s"
+      }]' "$STORAGE_ID" "$STORAGE_SOURCE" "$STORAGE_TARGET")
+
+      DATA=$(printf '{
+        "queueid": %d,
+        "nr_gpu": %d,
+        "image": "%s",
+        "jobenvironment": %s,
+        "data_dir": %s,
+        "command": "%s",
+        "joblength" : %d,
+        "nr_cpu_cores": %d,
+        "memory_limit_bytes": %d,
+        "jobname": "%s",
+        "ports": "%s"
+      }' "$QID" "$GPUS" "$IMAGE" "$JOB_ENV" "$DATA_DIR" "$CMD" "$JOBLENGTH" "$CPUS" "$MEMLIMBYTES" "$JOBNAME" "$PORTS")
+
+      echo "Submitting job to AiQU with payload:"
+      echo $DATA
+      RESPONSE=$(curl -s -X POST --header "accept: application/json" --header "Session: $SESSION" --header "Token: $TOKEN" --header "Content-Type: application/json" --data "$DATA" https://rest.aiqu.ai/job)
+      echo $RESPONSE

@@ -1,0 +1,5 @@
+_target_: nextgen_framework.client.Client
+client_id: ??? # Specify at runtime
+max_iter: ${..max_iter}
+download_dir: ${output_dir}/client/
+timeout: 2
